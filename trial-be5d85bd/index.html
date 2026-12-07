@@ -54,6 +54,11 @@
   <p class="small">A throwaway page to prove how a plan reaches a laptop, an Android phone and an iPhone. Every task here is made up. Nothing you do on this page is sent to the website. Each check adds a line under Results at the bottom.</p>
 
   <div id="banner" class="banner">Checking what arrived&hellip;</div>
+  <div class="card gold hide" id="viaCard">
+    <h2>How did this link reach you?</h2>
+    <div class="row" id="via"><button>Email</button><button>Teams</button><button>Text message</button><button>QR code</button><button>Other</button></div>
+    <p class="small" id="viaOut">One tap, so the result says which way it came.</p>
+  </div>
 
   <div class="card gold hide" id="planCard">
     <h2>Made-up tasks from the link</h2>
@@ -231,7 +236,7 @@ function madeUpPlan(n) {
   for (let i = 0; i < n; i++) t.push(['T' + (101 + i), VERB[i % VERB.length] + ' ' + NOUN[(i * 5 + (i / 12 | 0)) % NOUN.length], i % OBJ.length, day(i - 3), day(i + 1 + i % 4), [0, 25, 50, 0][i % 4], ['Not started', 'In progress', 'In progress', 'Not started'][i % 4]]);
   return { v: 1, plan: 'Warehouse move (made up)', pm: 'Sam Rivers', who: 'Alex Morgan', at: new Date().toISOString(), obj: OBJ, more: 0, t };
 }
-async function planLink(n) { const p = await pack(madeUpPlan(n)); return BASE + '#P.' + fnv(p) + '.' + p; }
+async function planLink(n, plan) { const p = await pack(plan || madeUpPlan(n)); return BASE + '#P' + p.length + '.' + fnv(p) + '.' + p; }
 
 let PLAN = null, CHANGES = {};
 function drawPlan() {
@@ -261,7 +266,7 @@ async function updateCode() {
 async function readUpdate(text) {
   const i = text.indexOf('BPMU1.'); if (i < 0) return { ok: false, why: 'no update code found in it' };
   /* the code says how long it is, so words an email adds after it are not read as part of it */
-  const flat = text.slice(i).replace(/[\s>]+/g, ''), hd = /^BPMU1\.(\d+)\.([0-9a-f]{8})\./.exec(flat);
+  const flat = text.slice(i).replace(/<[^>]*>/g, '').replace(/[\s> ​﻿]+/g, ''), hd = /^BPMU1\.(\d+)\.([0-9a-f]{8})\./.exec(flat);
   if (!hd) return { ok: false, why: 'the code is cut short or changed' };
   const body = flat.slice(hd[0].length, hd[0].length + (+hd[1])), m = [hd[0] + body, hd[2], body];
   if (body.length < +hd[1]) return { ok: false, why: 'the code is cut short: ' + num(body.length) + ' of ' + num(+hd[1]) + ' characters' };
@@ -270,33 +275,54 @@ async function readUpdate(text) {
 }
 
 /* ---------- what arrived ---------- */
+/* Reading a link's data has no side effects, so the automated suite can throw damaged links at it. */
+const JUNK = /^[\s.,;:!?)\]>}"'*_]*$/;
+function cleanHash(h) {
+  let enc = false;
+  for (let i = 0; i < 3 && /%[0-9A-Fa-f]{2}/.test(h); i++) { try { h = decodeURIComponent(h); enc = true; } catch (e) { break; } }
+  const flat = h.replace(/[\s ​﻿]+/g, '');
+  return { h: flat, enc, spaced: flat !== h };
+}
+function readHash(raw) {
+  if (!raw) return { kind: 'none', ok: false };
+  const c = cleanHash(raw), h = c.h;
+  const notes = (c.enc ? ' It arrived percent-encoded and was read anyway.' : '') + (c.spaced ? ' Spaces or line breaks had been added and were removed.' : '');
+  const tail = x => !x ? '' : x.length === 1 ? ' 1 extra character after it was ignored.' : ' ' + x.length + ' extra characters after it were ignored.';
+  let m = /^T(\d+)\./.exec(h);
+  if (m) {
+    const n = +m[1], want = testHash(n), extra = h.slice(n);
+    if (h.slice(0, n) === want && JUNK.test(extra)) return { kind: 'test', ok: true, n, notes: notes + tail(extra) };
+    let d = 0; while (d < h.length && d < want.length && h[d] === want[d]) d++;
+    return { kind: 'test', ok: false, n, got: h.length, diff: d, notes };
+  }
+  m = /^P(\d+)\.([0-9a-f]{8})\./.exec(h);
+  if (m) {
+    const n = +m[1], body = h.slice(m[0].length, m[0].length + n), extra = h.slice(m[0].length + n);
+    if (body.length === n && fnv(body) === m[2] && JUNK.test(extra)) return { kind: 'plan', ok: true, body, n: m[0].length + n, notes: notes + tail(extra) };
+    return { kind: 'plan', ok: false, n: m[0].length + n, got: h.length, notes };
+  }
+  return { kind: 'bad', ok: false, got: h.length, start: h.slice(0, 24), notes };
+}
 async function arrived() {
-  const B = $('banner'); let h = location.hash.slice(1);
-  const via = inApp() ? ' Opened inside ' + inApp() + '.' : '';
-  if (!h) {
+  const B = $('banner'), r = readHash(location.hash.slice(1));
+  const via = inApp() ? ' Opened inside ' + inApp() + '.' : '', all = n => num(BASE.length + 1 + n);
+  if (r.kind === 'none') {
     B.className = 'banner'; B.innerHTML = 'No link data arrived.<small>That is right if you opened the page plainly. If you tapped a test link and see this, the link lost its data on the way.' + esc(via) + '</small>';
     const sp = store.get('trialPlan'); if (sp) { try { PLAN = await unpack(sp); CHANGES = JSON.parse(store.get('trialChanges') || '{}'); drawPlan(); log('Remembered plan', 'opened with no link and still had ' + PLAN.t.length + ' tasks' + (standalone() ? ', from the home screen' : '') + (navigator.onLine ? '' : ', with no signal'), true); } catch (e) { } }
     return;
   }
-  let enc = ''; if (/%[0-9A-Fa-f]{2}/.test(h)) { try { h = decodeURIComponent(h); enc = ' It arrived percent-encoded and was read anyway.'; } catch (e) { } }
-  let m = /^T(\d+)\./.exec(h);
-  if (m) {
-    const want = testHash(+m[1]), total = BASE.length + 1 + (+m[1]);
-    if (h === want) { B.className = 'banner ok'; B.innerHTML = '✓ Link arrived whole: ' + num(total) + ' of ' + num(total) + ' characters.<small>' + esc(enc + via) + '</small>'; log('Test link ' + num(total), 'arrived whole.' + enc + via, true); }
-    else { let d = 0; while (d < h.length && d < want.length && h[d] === want[d]) d++; B.className = 'banner bad'; B.innerHTML = '✗ Link arrived damaged: got ' + num(BASE.length + 1 + h.length) + ' of ' + num(total) + ' characters.<small>First difference at character ' + num(BASE.length + 1 + d) + '.' + esc(via) + '</small>'; log('Test link ' + num(total), 'damaged: got ' + num(BASE.length + 1 + h.length) + ', first difference at ' + num(BASE.length + 1 + d) + '.' + via, false); }
-    return;
-  }
-  m = /^P\.([0-9a-f]{8})\.([A-Za-z0-9_-]+)$/.exec(h);
-  if (m && fnv(m[2]) === m[1]) {
+  if (r.kind === 'test' && r.ok) { B.className = 'banner ok'; B.innerHTML = '✓ Link arrived whole: ' + all(r.n) + ' of ' + all(r.n) + ' characters.<small>' + esc(r.notes + via) + '</small>'; log('Test link ' + all(r.n), 'arrived whole.' + r.notes + via, true); return; }
+  if (r.kind === 'test') { B.className = 'banner bad'; B.innerHTML = '✗ Link arrived damaged: got ' + all(r.got) + ' of ' + all(r.n) + ' characters.<small>First difference at character ' + all(r.diff) + '.' + esc(r.notes + via) + '</small>'; log('Test link ' + all(r.n), 'damaged: got ' + all(r.got) + ', first difference at ' + all(r.diff) + '.' + r.notes + via, false); return; }
+  if (r.kind === 'plan' && r.ok) {
     try {
-      PLAN = await unpack(m[2]); CHANGES = {}; store.set('trialPlan', m[2]); store.set('trialChanges', '{}'); idbPut('plan', m[2]);
-      const total = BASE.length + 1 + h.length;
-      B.className = 'banner ok'; B.innerHTML = '✓ Your tasks arrived: ' + PLAN.t.length + ' tasks in a link of ' + num(total) + ' characters.<small>' + esc(enc + via) + '</small>';
-      log('Task link ' + num(total), PLAN.t.length + ' tasks arrived whole.' + enc + via, true); drawPlan(); return;
-    } catch (e) { }
+      PLAN = await unpack(r.body); CHANGES = {}; store.set('trialPlan', r.body); store.set('trialChanges', '{}'); idbPut('plan', r.body);
+      B.className = 'banner ok'; B.innerHTML = '✓ Your tasks arrived: ' + PLAN.t.length + ' tasks in a link of ' + all(r.n) + ' characters.<small>' + esc(r.notes + via) + '</small>';
+      log('Task link ' + all(r.n), PLAN.t.length + ' tasks arrived whole.' + r.notes + via, true); drawPlan(); return;
+    } catch (e) { r.ok = false; }
   }
-  B.className = 'banner bad'; B.innerHTML = '✗ A link arrived but could not be read: ' + num(h.length) + ' characters after the # mark.<small>It starts "' + esc(h.slice(0, 24)) + '".' + esc(via) + '</small>';
-  log('Link', 'arrived but could not be read: ' + num(h.length) + ' characters, starts "' + h.slice(0, 24) + '".' + via, false);
+  if (r.kind === 'plan') { B.className = 'banner bad'; B.innerHTML = '✗ The task link arrived damaged: got ' + all(r.got) + ' of ' + all(r.n) + ' characters.<small>' + esc(r.notes + via) + '</small>'; log('Task link ' + all(r.n), 'damaged: got ' + all(r.got) + '.' + r.notes + via, false); return; }
+  B.className = 'banner bad'; B.innerHTML = '✗ A link arrived but could not be read: ' + num(r.got) + ' characters after the # mark.<small>It starts "' + esc(r.start) + '".' + esc(r.notes + via) + '</small>';
+  log('Link', 'arrived but could not be read: ' + num(r.got) + ' characters, starts "' + r.start + '".' + r.notes + via, false);
 }
 
 /* ---------- remember ---------- */
@@ -376,6 +402,15 @@ $('dirBtn').onclick = async () => {
   } catch (e) { const msg = e.name === 'AbortError' ? 'picker closed without choosing' : 'failed: ' + e.name + ' ' + e.message; $('dirOut').textContent = msg; log('Connect a folder', msg, e.name === 'AbortError' ? null : false); }
 };
 
+/* which way a link came: tags the result line it belongs to */
+let VIA = -1;
+function askVia(i) { VIA = i; $('viaCard').classList.remove('hide'); }
+$('via').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !LOG[VIA]) return;
+  LOG[VIA].result = LOG[VIA].result.replace(/ Came by: .*$/, '') + ' Came by: ' + b.textContent + '.'; store.set('trialLog', JSON.stringify(LOG)); drawLog();
+  [...$('via').children].forEach(x => x.classList.toggle('main', x === b)); $('viaOut').textContent = 'Noted: ' + b.textContent + '.';
+});
+
 $('copyRes').onclick = async () => { const ok = await copyText(resultsText()); $('resNote').textContent = ok ? 'Copied. Paste it back to Claude.' : 'Could not copy. Select the list above and copy it by hand.'; };
 $('clearRes').onclick = () => { LOG = []; store.set('trialLog', '[]'); drawLog(); };
 window.addEventListener('hashchange', () => location.reload());
@@ -383,7 +418,7 @@ window.addEventListener('hashchange', () => location.reload());
 (async function start() {
   drawEnv(); drawLinks(); drawLog();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') { try { await navigator.serviceWorker.register('sw.js'); } catch (e) { } }
-  await arrived(); await remember(); await dirInit();
+  await arrived(); if (location.hash.length > 1 && LOG.length) askVia(LOG.length - 1); await remember(); await dirInit();
   if (!navigator.onLine) log('No signal', 'the page opened with no connection' + (standalone() ? ', from the home screen' : ''), true);
 })();
 </script>
