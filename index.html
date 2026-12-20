@@ -135,8 +135,6 @@
           <p class="no-excel"><b>No Excel? No problem.</b> It runs in your browser, and its workbook opens in Google Sheets, LibreOffice or Apple Numbers too.</p>
           <a class="btn btn-gold" id="cc-download" href="downloads/Field_Guide_Command_Center.zip" download>Download ZIP</a>
           <p class="file" data-updated="commandCenter"></p>
-          <p class="helper"><b>Optional: Plan Editor helper.</b> Lets your AI change your plan while the app is closed. Unzip it beside the Command Center file.</p>
-          <a class="btn btn-line" id="pe-download" href="downloads/Plan_Editor_helper.zip" download>Download helper ZIP</a>
         </article>
 
       </div>
@@ -240,13 +238,10 @@
   var link = document.getElementById('cc-download');
   link.href += '?v=' + cc.version;
   link.setAttribute('download', 'Field_Guide_Command_Center Beta ' + cc.version + '.zip');
-  var pe = document.getElementById('pe-download');
-  pe.href += '?v=' + cc.version;
-  pe.setAttribute('download', 'Plan Editor helper ' + cc.version + '.zip');
   document.querySelectorAll('[data-updated]').forEach(function (el) {
     el.textContent = 'Updated ' + site[el.getAttribute('data-updated')].updated;
   });
-  document.querySelectorAll('a[href^="downloads/"]:not(#cc-download):not(#pe-download)').forEach(function (a) {
+  document.querySelectorAll('a[href^="downloads/"]:not(#cc-download)').forEach(function (a) {
     a.href += '?v=' + encodeURIComponent(site[a.href.indexOf('Figures') > -1 ? 'figures' : 'aiSkills'].updated);
   });
 
