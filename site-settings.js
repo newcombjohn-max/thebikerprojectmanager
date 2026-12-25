@@ -1,7 +1,7 @@
 // The only file that changes when a download is updated.
 // Update-Site.ps1 rewrites the version and date lines for you.
 window.SITE = {
-  commandCenter: { version: "4.0.1.5", updated: "Dec 21, 2026" },
+  commandCenter: { version: "5.0", updated: "Dec 25, 2026" },
   aiSkills:      { updated: "Dec 18, 2026" },
   figures:       { updated: "Oct 28, 2026" },
   // Free key from web3forms.com. Until it is filled in, the form points people to email.
